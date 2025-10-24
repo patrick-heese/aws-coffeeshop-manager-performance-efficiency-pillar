@@ -1,0 +1,188 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  CoffeeShop Manager — Serverless backend (Performance Efficiency).
+  HTTP API + 4 Lambdas + DynamoDB (least-privilege IAM). Uses a shared Lambda Layer.
+
+Parameters:
+  AllowedOrigins:
+    Type: String
+    Default: "http://localhost:5173,https://YOUR_AMPLIFY_DOMAIN"
+  TableName:
+    Type: String
+    Default: CoffeeShop
+
+Globals:
+  Function:
+    Runtime: nodejs22.x
+    Architectures:
+      - arm64
+    MemorySize: 128
+    Timeout: 5
+    Environment:
+      Variables:
+        TABLE_NAME: !Ref TableName   # prefer consistent casing
+
+Resources:
+  HttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: $default
+      CorsConfiguration:
+        AllowHeaders:
+          - Content-Type
+          - Authorization
+        AllowMethods:
+          - GET
+          - POST
+          - PUT
+          - DELETE
+          - OPTIONS
+        AllowOrigins: !Split
+          - ","
+          - !Ref AllowedOrigins
+
+  CoffeeTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Ref TableName
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: coffeeId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: coffeeId
+          KeyType: HASH
+      SSESpecification:
+        SSEEnabled: true
+      Tags:
+        - Key: Project
+          Value: CoffeeShop
+
+  UtilitiesLayer:
+    Type: AWS::Serverless::LayerVersion
+    Properties:
+      LayerName: CoffeeShopUtilities
+      Description: Shared utils and pinned AWS SDK v3 modules for CoffeeShop.
+      ContentUri: ../src/layer/
+      CompatibleRuntimes:
+        - nodejs22.x
+        - nodejs20.x
+        - nodejs18.x
+      LicenseInfo: MIT
+
+  GetCoffeeFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: getCoffee
+      CodeUri: ../src/getCoffee_function/
+      Handler: getCoffee_lambda.getCoffee
+      Layers:
+        - !Ref UtilitiesLayer
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:Scan
+              Resource: !GetAtt CoffeeTable.Arn
+      Events:
+        ListAll:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /coffee
+            Method: GET
+        GetById:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /coffee/{id}
+            Method: GET
+
+  CreateCoffeeFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: postCoffee
+      CodeUri: ../src/postCoffee_function/
+      Handler: postCoffee_lambda.createCoffee
+      Layers:
+        - !Ref UtilitiesLayer
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:PutItem
+              Resource: !GetAtt CoffeeTable.Arn
+      Events:
+        Create:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /coffee
+            Method: POST
+
+  UpdateCoffeeFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: updateCoffee
+      CodeUri: ../src/updateCoffee_function/
+      Handler: updateCoffee_lambda.updateCoffee
+      Layers:
+        - !Ref UtilitiesLayer
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:UpdateItem
+              Resource: !GetAtt CoffeeTable.Arn
+      Events:
+        Update:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /coffee/{id}
+            Method: PUT
+
+  DeleteCoffeeFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: deleteCoffee
+      CodeUri: ../src/deleteCoffee_function/
+      Handler: deleteCoffee_lambda.deleteCoffee
+      Layers:
+        - !Ref UtilitiesLayer
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:DeleteItem
+              Resource: !GetAtt CoffeeTable.Arn
+      Events:
+        Delete:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /coffee/{id}
+            Method: DELETE
+
+Outputs:
+  ApiId:
+    Description: HTTP API ID
+    Value: !Ref HttpApi
+  ApiEndpointWithStage:
+    Description: Base Invoke URL (default stage has no suffix)
+    Value: !Sub 'https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com'
+  LayerVersionArn:
+    Description: Published layer version ARN
+    Value: !Ref UtilitiesLayer
+  TableArn:
+    Description: DynamoDB table ARN
+    Value: !GetAtt CoffeeTable.Arn
+  TableName:
+    Description: DynamoDB table name
+    Value: !Ref CoffeeTable
