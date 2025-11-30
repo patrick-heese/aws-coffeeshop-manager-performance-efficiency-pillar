@@ -44,6 +44,8 @@ Resources:
 
   CoffeeTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Delete
     Properties:
       TableName: !Ref TableName
       BillingMode: PAY_PER_REQUEST
@@ -55,9 +57,6 @@ Resources:
           KeyType: HASH
       SSESpecification:
         SSEEnabled: true
-      Tags:
-        - Key: Project
-          Value: CoffeeShop
 
   UtilitiesLayer:
     Type: AWS::Serverless::LayerVersion
